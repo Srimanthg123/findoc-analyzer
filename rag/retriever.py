@@ -6,16 +6,17 @@ from sqlalchemy import create_engine, make_url
 from llama_index.core import SQLDatabase, VectorStoreIndex, Settings
 from llama_index.core.query_engine import NLSQLTableQueryEngine
 from llama_index.core.tools import QueryEngineTool, FunctionTool
-from llama_index.core.agent import ReActAgent
+# Use the explicit path to resolve Pydantic-related AttributeError during initialization
+from llama_index.core.agent.react.base import ReActAgent 
 from llama_index.core.callbacks import CallbackManager
 from llama_index.vector_stores.postgres import PGVectorStore
 from llama_index.llms.azure_openai import AzureOpenAI
 from llama_index.embeddings.azure_openai import AzureOpenAIEmbedding
 
-# Import Langfuse LlamaIndex Handler 
+# Import Langfuse LlamaIndex Handler for observability 
 from langfuse.llama_index import LlamaIndexCallbackHandler
 
-# Import your MCP client
+# Import your MCP client for external tool integration 
 from .mcp_client import mcp_client
 
 logger = logging.getLogger(__name__)
@@ -56,7 +57,7 @@ engine = create_engine(db_url)
 def get_financial_agent():
     logger.info("Initializing the Intelligent Financial Agent...")
     
-    # --- Tool 1: SQL QUERY ENGINE (Structured Data) ---
+    # --- Tool 1: SQL QUERY ENGINE ---
     sql_database = SQLDatabase(engine)
     sql_query_engine = NLSQLTableQueryEngine(sql_database=sql_database) 
     
@@ -70,7 +71,7 @@ def get_financial_agent():
         ),
     )
 
-    # --- Tool 2: VECTOR QUERY ENGINE (Unstructured PDFs) ---
+    # --- Tool 2: VECTOR QUERY ENGINE ---
     vector_store = PGVectorStore.from_params(
         database=url.database, host=url.host, password=url.password,
         port=url.port, user=url.username, table_name="financial_document_vectors", 
@@ -84,12 +85,11 @@ def get_financial_agent():
         name="vector_annual_report",
         description=(
             "Use this tool to answer questions about management discussions, "
-            "strategic plans, detailed risk descriptions, company goals, "
-            "and qualitative summaries found in the unstructured text of annual reports."
+            "strategic plans, detailed risk descriptions, and qualitative summaries."
         ),
     )
 
-    # --- Tool 3: MCP EXTERNAL API (Real-time Data) ---
+    # --- Tool 3: MCP EXTERNAL API ---
     mcp_tool = FunctionTool.from_defaults(
         fn=mcp_client.fetch_real_time_stock,
         name="mcp_stock_fetcher",
@@ -99,15 +99,24 @@ def get_financial_agent():
         ),
     )
 
-    # --- THE AGENT ---
-    # Instantiate ReActAgent directly with the tools and LLM
-    agent = ReActAgent(
+    # --- THE AGENT SETTINGS ---
+    # This system prompt prevents the agent from switching to French/other languages.
+    system_context = (
+        "You are a professional Financial AI Assistant for FinDoc Analyzer. "
+        "Your goal is to provide accurate financial insights using SQL, Vector Search, and Real-time data. "
+        "CRITICAL: You must ALWAYS respond in English. Do not use French or any other language. "
+        "Be precise with numbers and always cite the specific tool you used to get the data."
+    )
+
+    # Instantiate ReActAgent with the context (System Prompt)
+    agent = ReActAgent.from_tools(
         tools=[sql_tool, vector_tool, mcp_tool],
         llm=Settings.llm,
-        verbose=True
+        verbose=True,
+        context=system_context
     )
     
     return agent
 
-# Export the agent so main.py can use it
+# Export the agent instance for use in main.py
 financial_query_engine = get_financial_agent()
